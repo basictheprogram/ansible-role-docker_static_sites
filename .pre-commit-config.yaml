@@ -41,7 +41,7 @@ repos:
         description: "Run 'ruff format' for extremely fast Python formatting"
 
   - repo: https://github.com/hadolint/hadolint
-    rev: v2.14.0
+    rev: v2.16.1
     hooks:
       - id: hadolint
         name: Lint Dockerfiles
