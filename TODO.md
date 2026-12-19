@@ -4,19 +4,12 @@ See `DESIGN.md` for context on each item.
 
 ## Repository
 
-- [ ] **Create the GitHub repo and push.** The repo has a local history on
-  `main` and no remote. The `issue_tracker_url` in `meta/main.yml` assumes
-  `github.com/basictheprogram/ansible-role-docker_static_sites`; change it if
-  the repo lives elsewhere.
-- [ ] **CI has not run.** `.github/workflows/ci.yml` and `dependabot.yml`
-  (from `ansible-role-docker_phpbb`) are checked with `yamllint` and
-  `actionlint` only, because a workflow cannot run until the repo is on
-  GitHub. Three jobs: lint (pre-commit), molecule (3 platforms x
-  ansible-core 2.20 and latest) and a `behaviour` job that runs
-  `tests/preflight_matrix.py` and `tests/functional.py` on the runner's
-  Docker. Watch the first runs for: `uv` from pip providing `uvx`, the
-  functional test on Linux (it has only run on Docker Desktop), and
-  `ansible-core` latest in the molecule matrix.
+- [x] **GitHub repo** created and pushed (2026-12-19):
+  `github.com/basictheprogram/ansible-role-docker_static_sites`, public.
+- [x] **CI runs and passes** on GitHub (lint, molecule on 3 platforms x
+  ansible-core 2.20 and latest, and the behaviour job). The first run failed
+  because the runner has no `shfmt`; the workflow now installs it. The
+  behaviour job's functional test passes on Linux.
 - [ ] **CI branch is `main`.** `docker_phpbb` uses `ansible-core-2.20`
   because it was migrated on a branch; a new repo has no reason to. Change the
   `branches` lists and the dependabot comment if the default branch differs.
