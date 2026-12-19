@@ -2,7 +2,7 @@
 version: 2
 updates:
   # Action versions pinned in .github/workflows/*.yml. Dependabot reads this
-  # file from the default branch (main) and opens its PRs there.
+  # file from the default branch (ansible-core-2.20) and opens its PRs there.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

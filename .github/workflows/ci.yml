@@ -4,10 +4,10 @@ name: CI
 "on":
   push:
     branches:
-      - main
+      - ansible-core-2.20
   pull_request:
     branches:
-      - main
+      - ansible-core-2.20
   workflow_dispatch:
 
 permissions:

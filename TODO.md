@@ -10,9 +10,10 @@ See `DESIGN.md` for context on each item.
   ansible-core 2.20 and latest, and the behaviour job). The first run failed
   because the runner has no `shfmt`; the workflow now installs it. The
   behaviour job's functional test passes on Linux.
-- [ ] **CI branch is `main`.** `docker_phpbb` uses `ansible-core-2.20`
-  because it was migrated on a branch; a new repo has no reason to. Change the
-  `branches` lists and the dependabot comment if the default branch differs.
+- [x] **CI branch is `ansible-core-2.20`** (2026-12-19), the default branch,
+  matching `docker_phpbb`. The `branches` lists in `ci.yml` and the
+  dependabot comment follow it. `main` still exists on GitHub; delete it once
+  nothing points at it.
 - [ ] **Action versions** are copied from `docker_phpbb` (checkout v7,
   setup-python v7, cache v6). The cached table in
   `roles/_template/github-actions-versions.md` is stale; do not use it.
