@@ -22,7 +22,17 @@ See `DESIGN.md` for context on each item.
   `issue_tracker_url`.
 - [ ] **`roles/_template/.gitignore` is not sorted**, so the
   `file-contents-sorter` pre-commit hook fails on every role synced from it.
-  Sort the template's file once.
+  Sort the template's file once. (The 2026-12-19 sync kept this role's
+  sorted copy.)
+- [ ] **`roles/_template/.pre-commit-config.yaml` is behind this role.** The
+  merged Dependabot PRs moved gitleaks to v8.30.1, ruff-pre-commit to v0.17.7
+  and hadolint to v2.16.1; the template still pins v8.30.0, v0.15.16 and
+  v2.14.0. The sync kept this role's newer revs. Bump the template, or every
+  role synced from it starts a hook behind.
+- [ ] **`roles/_template/CLAUDE.md` "Testing locally" tells readers to run
+  `molecule converge`/`verify`/`test` locally**, which contradicts the
+  CI-only rule for molecule (the images use too much disk). The sync kept the
+  template wording; change the template, then re-sync.
 
 ## Testing gaps
 

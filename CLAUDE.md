@@ -126,9 +126,8 @@ asking.
 
 ### Commit scopes
 
-Role-specific subsystem scopes: `preflight`, `install`, `site`, `verify`, `nginx`, `compose`, `traefik`,
-`limits`, `mount`, `journald`. These are planned from `DESIGN.md`; no task files
-exist yet, so adjust them to the real filenames once they do.
+Role-specific subsystem scopes: `preflight`, `install`, `site`, `verify`,
+`nginx`, `compose`, `traefik`, `limits`, `mount`, `journald`
 
 ### Settled decisions
 
@@ -244,8 +243,9 @@ items in `TODO.md`. Keep these in step when changing anything:
   `molecule-notest` are skipped (no Docker daemon in the containers).
   The role must be reachable as `realtime.docker_static_sites` (see
   README, Testing).
-* CI (`.github/workflows/ci.yml`, `dependabot.yml`) has been checked with
-  actionlint only; it has not run on GitHub.
+* CI (`.github/workflows/ci.yml`, `dependabot.yml`) runs on GitHub and
+  passes (lint, molecule on three platforms, behaviour tests); the
+  Dependabot PRs for the pre-commit hooks were merged 2026-12-19.
 
 Use `ansible-role-docker_phpbb` as the model for layout, preflight,
 journald options and molecule structure.
@@ -355,9 +355,8 @@ Infer a scope from the role layout or the subsystem being changed.
 Common Ansible role scopes: `tasks`, `handlers`, `templates`,
 `defaults`, `vars`, `meta`, `molecule`, `docker`.
 
-Role-specific subsystem scopes: `preflight`, `install`, `site`, `verify`, `nginx`, `compose`, `traefik`,
-`limits`, `mount`, `journald`. These are planned from `DESIGN.md`; no task files
-exist yet, so adjust them to the real filenames once they do.
+Role-specific subsystem scopes: `preflight`, `install`, `site`, `verify`,
+`nginx`, `compose`, `traefik`, `limits`, `mount`, `journald`
 
 Only include a scope when it adds clarity. Prefer a subsystem scope
 for feature-driven changes (e.g., `feat(tls): ...`) and a role-layout
