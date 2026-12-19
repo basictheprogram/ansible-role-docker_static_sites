@@ -1,0 +1,71 @@
+---
+# Applies one site. Included once per selected site by main.yml with
+# loop_var: docker_static_sites_site, the name static_sites_site_ctx reads.
+# There is no handler: the reload must run for this site before the next one
+# starts, and a handler name cannot be looped.
+- name: "Site | create its directories for {{ static_sites_site_ctx.name }}"
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ static_sites_compose_dir }}/{{ static_sites_site_ctx.name }}", mode: "0750"}
+    # The container's nginx user is not root, and this directory is mounted into it.
+    - {path: "{{ static_sites_compose_dir }}/{{ static_sites_site_ctx.name }}/nginx", mode: "0755"}
+
+- name: "Site | render nginx/site.conf for {{ static_sites_site_ctx.name }}"
+  ansible.builtin.template:
+    src: site.conf.j2
+    dest: "{{ static_sites_compose_dir }}/{{ static_sites_site_ctx.name }}/nginx/site.conf"
+    mode: "0644"
+  register: _static_sites_conf
+
+- name: "Site | render nginx/robots.txt for {{ static_sites_site_ctx.name }}"
+  ansible.builtin.template:
+    src: robots.txt.j2
+    dest: "{{ static_sites_compose_dir }}/{{ static_sites_site_ctx.name }}/nginx/robots.txt"
+    mode: "0644"
+  when: static_sites_site_ctx.robots_txt | length > 0
+
+- name: "Site | remove nginx/robots.txt when none is set for {{ static_sites_site_ctx.name }}"
+  ansible.builtin.file:
+    path: "{{ static_sites_compose_dir }}/{{ static_sites_site_ctx.name }}/nginx/robots.txt"
+    state: absent
+  when: static_sites_site_ctx.robots_txt | length == 0
+
+- name: "Site | render compose.yml for {{ static_sites_site_ctx.name }}"
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ static_sites_compose_dir }}/{{ static_sites_site_ctx.name }}/compose.yml"
+    mode: "0644"
+
+# Creates the container, or recreates it when compose.yml changed.
+- name: "Site | start the container for {{ static_sites_site_ctx.name }}"
+  community.docker.docker_compose_v2:
+    project_src: "{{ static_sites_compose_dir }}/{{ static_sites_site_ctx.name }}"
+    state: present
+    pull: missing
+  register: _static_sites_up
+  tags: molecule-notest
+
+# When only site.conf changed, compose leaves the container alone, so ask
+# nginx to reload. Test first: a broken config then fails the run while the
+# old one keeps serving. A container that was just (re)created already has
+# the new file.
+- name: "Site | test the nginx config in the container for {{ static_sites_site_ctx.name }}"
+  ansible.builtin.command: docker exec static-{{ static_sites_site_ctx.name }} nginx -t
+  changed_when: false
+  when:
+    - _static_sites_conf is changed
+    - _static_sites_up is not changed
+    - not ansible_check_mode
+  tags: molecule-notest
+
+- name: "Site | reload nginx for {{ static_sites_site_ctx.name }}"
+  ansible.builtin.command: docker exec static-{{ static_sites_site_ctx.name }} nginx -s reload
+  changed_when: true
+  when:
+    - _static_sites_conf is changed
+    - _static_sites_up is not changed
+    - not ansible_check_mode
+  tags: molecule-notest

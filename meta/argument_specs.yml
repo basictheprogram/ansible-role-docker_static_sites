@@ -1,0 +1,348 @@
+---
+argument_specs:
+  main:
+    short_description: Deploy static and redirect sites as one nginx container each
+    description:
+      - >-
+        Deploys static websites and redirect-only sites as one nginx Docker
+        Compose project per site on a single Docker host, routed via a
+        Traefik reverse proxy managed separately by C(ansible-role-traefik).
+        Routing comes from Docker labels rendered from each C(static_sites)
+        entry. This role does not install Docker or Traefik, build images,
+        deliver content, or change DNS.
+    options:
+      static_sites:
+        type: list
+        elements: dict
+        default: []
+        description: >-
+          Sites to deploy, one entry each. Must be non-empty; checked in
+          preflight, since an empty default cannot be expressed as
+          C(required) here without breaking the empty-list default. Names
+          and domains must be unique across entries (also checked in
+          preflight).
+        options:
+          name:
+            type: str
+            required: true
+            description: >-
+              Site slug, lowercase letters, digits and hyphens. Becomes the
+              Compose project and container name C(static-<name>), the
+              router and service name, and the site directory name.
+          type:
+            type: str
+            default: static
+            choices:
+              - static
+              - redirect
+            description: >-
+              C(static) serves C(content_dir) read-only. C(redirect) mounts
+              no content and answers with the C(redirect) block.
+          domains:
+            type: list
+            elements: str
+            required: true
+            description: >-
+              FQDNs routed to this site, for example
+              C([www.atlas.example.net]). Must not repeat in another site.
+          tls_zones:
+            type: list
+            elements: str
+            default: []
+            description: >-
+              Zones for which the router requests a wildcard certificate,
+              for example C(atlas.example.net) for C(*.atlas.example.net).
+              Empty uses Traefik's default certificate.
+          content_dir:
+            type: str
+            description: >-
+              Host directory mounted read-only into the container. Defaults
+              to C(static_sites_content_root)/C(<name>). Ignored for
+              C(redirect) sites.
+          autoindex:
+            type: bool
+            default: false
+            description: Enable nginx directory listings.
+          expires:
+            type: str
+            default: ""
+            description: >-
+              nginx C(expires) value such as C(7d) or C(30d). Empty sends no
+              C(Expires) header.
+          robots_txt:
+            type: str
+            default: ""
+            description: Body served at C(/robots.txt). Empty serves none.
+          x_robots_tag:
+            type: str
+            default: ""
+            description: Value of the C(X-Robots-Tag) response header. Empty sends none.
+          limits:
+            type: dict
+            default: {}
+            description: >-
+              Per-site overrides, merged key by key over
+              C(static_sites_nginx_limits) and C(static_sites_traefik_limits).
+            options:
+              nginx:
+                type: dict
+                default: {}
+                description: Keys as in C(static_sites_nginx_limits); any subset.
+                options:
+                  req_rate:
+                    type: str
+                    description: C(limit_req) rate, for example C(5r/s).
+                  req_burst:
+                    type: int
+                    description: C(limit_req) burst.
+                  conn_per_ip:
+                    type: int
+                    description: C(limit_conn) connections per client IP.
+                  rate_after:
+                    type: str
+                    description: Amount sent before C(limit_rate) applies.
+                  rate:
+                    type: str
+                    description: C(limit_rate) bandwidth cap per connection.
+              traefik:
+                type: dict
+                default: {}
+                description: Keys as in C(static_sites_traefik_limits); any subset.
+                options:
+                  rate_average:
+                    type: int
+                    description: Requests per C(rate_period) per client IP.
+                  rate_period:
+                    type: str
+                    description: Period for C(rate_average), for example C(1s).
+                  rate_burst:
+                    type: int
+                    description: Traefik C(rateLimit) burst.
+                  inflight:
+                    type: int
+                    description: Traefik C(inFlightReq) simultaneous requests per client IP.
+          resources:
+            type: dict
+            default: {}
+            description: >-
+              Per-site container caps, merged key by key over
+              C(static_sites_resources).
+            options:
+              memory:
+                type: str
+                description: Memory limit, for example C(256m).
+              cpus:
+                type: str
+                description: CPU limit, for example C("1.0").
+              pids:
+                type: int
+                description: Process limit.
+          blocked_user_agents:
+            type: list
+            elements: str
+            description: >-
+              Replaces C(static_sites_blocked_user_agents) for this site.
+              Omit to use the role-wide list; an empty list turns blocking
+              off for this site.
+          redirect:
+            type: dict
+            description: >-
+              Required when C(type) is C(redirect) (checked in preflight).
+            options:
+              to:
+                type: str
+                required: true
+                description: >-
+                  Target base URL, for example C(https://archive.example.org).
+              status:
+                type: int
+                default: 301
+                choices:
+                  - 301
+                  - 302
+                  - 307
+                  - 308
+                description: HTTP status of the redirect.
+              preserve_path:
+                type: bool
+                default: true
+                description: Append the request path and query string to C(to).
+      static_sites_only:
+        type: list
+        elements: str
+        default: []
+        description: >-
+          When non-empty, apply only the sites with these names and leave
+          the others untouched.
+      static_sites_image:
+        type: str
+        default: "nginxinc/nginx-unprivileged:stable-alpine"
+        description: >-
+          nginx image. Must run unprivileged and listen on 8080; pin an exact
+          version in host_vars once tested.
+      static_sites_restart_policy:
+        type: str
+        default: unless-stopped
+        description: Container restart policy.
+      static_sites_resources:
+        type: dict
+        description: >-
+          Default per-container memory, CPU and PID caps. Override the whole
+          dict, or use a site's C(resources) for single keys.
+        options:
+          memory:
+            type: str
+            required: true
+            description: Memory limit.
+          cpus:
+            type: str
+            required: true
+            description: CPU limit.
+          pids:
+            type: int
+            required: true
+            description: Process limit.
+      static_sites_compose_dir:
+        type: str
+        default: /opt/static-sites
+        description: Host directory; each site gets a C(<name>/) subdirectory.
+      static_sites_content_root:
+        type: str
+        default: /var/www
+        description: >-
+          Mount point of the separate content disk. Preflight fails unless it
+          is its own mount. The role never formats it.
+      static_sites_content_min_size_gb:
+        type: int
+        default: 100
+        description: Preflight fails if the content mount is smaller than this many GB.
+      static_sites_manage_docker_mount_dropin:
+        type: bool
+        default: true
+        description: >-
+          Install a C(docker.service) drop-in with C(RequiresMountsFor) for
+          the content root. Never restarts Docker.
+      static_sites_traefik_docker_network:
+        type: str
+        default: traefik_proxy
+        description: >-
+          External Docker network name; must match C(traefik_docker_network)
+          in C(ansible-role-traefik).
+      static_sites_traefik_entrypoint:
+        type: str
+        default: websecure
+        description: >-
+          Traefik entrypoint name. A name Traefik does not define drops the
+          route without an error.
+      static_sites_traefik_certresolver:
+        type: str
+        default: cloudflare
+        description: >-
+          Name of a DNS-01 resolver in C(traefik_acme_resolvers), used for
+          sites that set C(tls_zones).
+      static_sites_traefik_extra_middlewares:
+        type: list
+        elements: str
+        default: []
+        description: >-
+          Middleware names appended to every site router, for example
+          C(security-headers@file).
+      static_sites_trusted_proxy_cidr:
+        type: str
+        default: "172.16.0.0/12"
+        description: >-
+          CIDR from which nginx trusts C(X-Forwarded-For) for the client IP.
+          Override if the Traefik network uses a different range.
+      static_sites_nginx_limits:
+        type: dict
+        description: >-
+          Default nginx request and bandwidth limits. Override the whole
+          dict, or use a site's C(limits.nginx) for single keys.
+        options:
+          req_rate:
+            type: str
+            required: true
+            description: C(limit_req) rate, for example C(5r/s).
+          req_burst:
+            type: int
+            required: true
+            description: C(limit_req) burst.
+          conn_per_ip:
+            type: int
+            required: true
+            description: C(limit_conn) connections per client IP.
+          rate_after:
+            type: str
+            required: true
+            description: Amount sent before C(limit_rate) applies.
+          rate:
+            type: str
+            required: true
+            description: C(limit_rate) bandwidth cap per connection.
+      static_sites_traefik_limits:
+        type: dict
+        description: >-
+          Default Traefik per-IP limits. Override the whole dict, or use a
+          site's C(limits.traefik) for single keys.
+        options:
+          rate_average:
+            type: int
+            required: true
+            description: Requests per C(rate_period) per client IP.
+          rate_period:
+            type: str
+            required: true
+            description: Period for C(rate_average).
+          rate_burst:
+            type: int
+            required: true
+            description: Traefik C(rateLimit) burst.
+          inflight:
+            type: int
+            required: true
+            description: Traefik C(inFlightReq) simultaneous requests per client IP.
+      static_sites_blocked_user_agents:
+        type: list
+        elements: str
+        description: >-
+          User-agents answered with 403 by a higher-priority Traefik router.
+          Only crawlers that identify themselves are stopped.
+      static_sites_compose_log_driver:
+        type: str
+        default: journald
+        description: Docker logging driver for the containers.
+      static_sites_journald_labels:
+        type: dict
+        description: >-
+          Labels attached to each container's journal entries; C(env) tells
+          environments apart in Loki.
+      static_sites_manage_journald:
+        type: bool
+        default: true
+        description: >-
+          Set the C(docker.service) log rate limit and a journal size cap.
+          Turn off if the host sets them elsewhere.
+      static_sites_journald_rate_limit_interval:
+        type: str
+        default: "30s"
+        description: Interval for the C(docker.service) C(LogRateLimitIntervalSec).
+      static_sites_journald_rate_limit_burst:
+        type: int
+        default: 50000
+        description: >-
+          C(LogRateLimitBurst) for C(docker.service); systemd's own default is
+          10000 per interval.
+      static_sites_journald_system_max_use:
+        type: str
+        default: "2G"
+        description: C(SystemMaxUse) for the persistent journal.
+      static_sites_verify:
+        type: bool
+        default: true
+        description: Check each hostname with C(curl --resolve) after deploy.
+      static_sites_verify_tls:
+        type: bool
+        default: true
+        description: >-
+          Verify the certificate in the post-deploy check, so a missing
+          wildcard fails the run. Turn off only while debugging issuance.

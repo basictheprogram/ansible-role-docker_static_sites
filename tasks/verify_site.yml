@@ -1,0 +1,73 @@
+---
+# Checks one site: every domain answers over TLS with the status the site
+# should give, and a blocked crawler gets 403. Included once per selected site
+# by verify.yml with loop_var: docker_static_sites_site.
+- name: "Verify | request every domain of {{ static_sites_site_ctx.name }}"
+  ansible.builtin.command:
+    argv: "{{ _static_sites_verify_argv }}"
+  vars:
+    _static_sites_expected_status: >-
+      {{ (static_sites_site_ctx.redirect.status if static_sites_site_ctx.type == 'redirect' else 200) | string }}
+    _static_sites_verify_argv: >-
+      {{ ['curl', '--silent', '--show-error', '--output', '/dev/null',
+          '--write-out', '%{http_code}', '--max-time', static_sites_verify_timeout | string,
+          '--resolve', docker_static_sites_domain ~ ':' ~ static_sites_verify_port ~ ':' ~ static_sites_verify_address]
+         + ([] if static_sites_verify_tls else ['--insecure'])
+         + ['https://' ~ docker_static_sites_domain ~ ':' ~ static_sites_verify_port ~ '/'] }}
+  loop: "{{ static_sites_site_ctx.domains }}"
+  loop_control:
+    loop_var: docker_static_sites_domain
+  register: _static_sites_verify
+  changed_when: false
+  failed_when: false
+  until: _static_sites_verify.stdout == _static_sites_expected_status
+  retries: "{{ static_sites_verify_retries }}"
+  delay: "{{ static_sites_verify_delay }}"
+  tags: molecule-notest
+
+- name: "Verify | assert every domain answered correctly for {{ static_sites_site_ctx.name }}"
+  ansible.builtin.assert:
+    that: item.stdout == expected
+    fail_msg: >-
+      {{ item.docker_static_sites_domain }} answered '{{ item.stdout }}', expected {{ expected }}
+      (curl exit code {{ item.rc }}).
+      {{ 'Exit code 60 means the certificate did not verify: the wildcard for this zone has probably not been issued, so Traefik served its default certificate. Check the Traefik log for ACME errors.' if item.rc == 60 else '' }}
+      {{ item.stderr }}
+    quiet: true
+  vars:
+    expected: >-
+      {{ (static_sites_site_ctx.redirect.status if static_sites_site_ctx.type == 'redirect' else 200) | string }}
+  loop: "{{ _static_sites_verify.results }}"
+  loop_control:
+    label: "{{ item.docker_static_sites_domain }}"
+  tags: molecule-notest
+
+# The crawler 403 is a Traefik router that fails silently if mislabelled.
+- name: "Verify | send a blocked user-agent to {{ static_sites_site_ctx.name }}"
+  ansible.builtin.command:
+    argv: "{{ _static_sites_bot_argv }}"
+  vars:
+    _static_sites_bot_domain: "{{ static_sites_site_ctx.domains | first }}"
+    _static_sites_bot_argv: >-
+      {{ ['curl', '--silent', '--show-error', '--output', '/dev/null',
+          '--write-out', '%{http_code}', '--max-time', static_sites_verify_timeout | string,
+          '--user-agent', static_sites_site_ctx.blocked_user_agents | first,
+          '--resolve', _static_sites_bot_domain ~ ':' ~ static_sites_verify_port ~ ':' ~ static_sites_verify_address]
+         + ([] if static_sites_verify_tls else ['--insecure'])
+         + ['https://' ~ _static_sites_bot_domain ~ ':' ~ static_sites_verify_port ~ '/'] }}
+  register: _static_sites_bot
+  changed_when: false
+  failed_when: false
+  when: static_sites_site_ctx.blocked_user_agents | length > 0
+  tags: molecule-notest
+
+- name: "Verify | assert the blocked user-agent got 403 on {{ static_sites_site_ctx.name }}"
+  ansible.builtin.assert:
+    that: _static_sites_bot.stdout == '403'
+    fail_msg: >-
+      A request from the blocked user-agent '{{ static_sites_site_ctx.blocked_user_agents | first }}'
+      to {{ static_sites_site_ctx.domains | first }} answered '{{ _static_sites_bot.stdout }}',
+      expected 403. The {{ static_sites_site_ctx.name }}-blockbots router is not working.
+    quiet: true
+  when: static_sites_site_ctx.blocked_user_agents | length > 0
+  tags: molecule-notest

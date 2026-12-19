@@ -1,0 +1,69 @@
+---
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  - name: ubuntu-noble
+    image: geerlingguy/docker-ubuntu2404-ansible:latest
+    cgroupns_mode: host
+    command: ""
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    privileged: true
+    pre_build_image: true
+  - name: ubuntu-resolute
+    image: geerlingguy/docker-ubuntu2604-ansible:latest
+    cgroupns_mode: host
+    command: ""
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    privileged: true
+    pre_build_image: true
+  - name: debian-trixie
+    image: geerlingguy/docker-debian13-ansible:latest
+    cgroupns_mode: host
+    command: ""
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    privileged: true
+    pre_build_image: true
+
+provisioner:
+  name: ansible
+  options:
+    skip-tags: molecule-notest
+  config_options:
+    defaults:
+      interpreter_python: auto_silent
+      remote_tmp: /tmp
+  env:
+    # molecule-docker's destroy.yml uses a string-truthy `when:` condition
+    # that became a hard error in ansible-core 2.20. Allow it until
+    # molecule-plugins ships a fix.
+    ANSIBLE_ALLOW_BROKEN_CONDITIONALS: "1"
+
+verifier:
+  name: testinfra
+  directory: tests/
+  options:
+    v: true
+    p: "no:cacheprovider"
+
+scenario:
+  test_sequence:
+    - dependency
+    - cleanup
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - cleanup
+    - destroy

@@ -1,0 +1,115 @@
+---
+# Sites. One entry per site; see README.md and DESIGN.md for the schema
+# (name, type, domains, tls_zones, content_dir, autoindex, expires,
+# robots_txt, x_robots_tag, limits, resources, blocked_user_agents,
+# redirect). Must be non-empty: checked in preflight.
+static_sites: []
+
+# When non-empty, only the sites with these names are applied; the others
+# are left untouched. Tags cannot do this, so it is a variable.
+static_sites_only: []
+
+# Image and runtime
+# nginx-unprivileged runs as a non-root user and listens on 8080.
+# stable-alpine floats; pin an exact version in host_vars once tested.
+static_sites_image: "nginxinc/nginx-unprivileged:stable-alpine"
+static_sites_restart_policy: unless-stopped
+# Per container. Plan ~256 MB each; the traefik role keeps its own 1 GB.
+# A per-site `resources` key merges over this, key by key.
+static_sites_resources:
+  memory: "256m"
+  cpus: "1.0"
+  pids: 100
+
+# Filesystem layout on the host
+# Each site gets <static_sites_compose_dir>/<name>/.
+static_sites_compose_dir: /opt/static-sites
+# Must be a separate mount. Each site's content_dir defaults to
+# <static_sites_content_root>/<name>.
+static_sites_content_root: /var/www
+# Preflight fails if the mount is smaller than this (GB, decimal). Set it a
+# little under the size of your content disk.
+static_sites_content_min_size_gb: 100
+
+# Install a docker.service drop-in with RequiresMountsFor, so Docker waits
+# for the content disk. Never restarts Docker.
+static_sites_manage_docker_mount_dropin: true
+
+# Networking and Traefik
+# Must match traefik_docker_network in ansible-role-traefik.
+static_sites_traefik_docker_network: traefik_proxy
+# A wrong entrypoint name silently drops the route.
+static_sites_traefik_entrypoint: websecure
+# Name of a resolver in traefik_acme_resolvers (DNS-01 through Cloudflare).
+static_sites_traefik_certresolver: cloudflare
+# Extra middleware names appended to every site router, for example
+# security-headers@file.
+static_sites_traefik_extra_middlewares: []
+# nginx trusts X-Forwarded-For from this range, so per-IP limits key on the
+# visitor and not on Traefik's container address. Same default as
+# docker_phpbb's phpbb_trusted_proxy_ip.
+static_sites_trusted_proxy_cidr: "172.16.0.0/12"
+
+# Request limits. Starting values, to tune from Loki data. Override a whole
+# dict here, or set a site's `limits.nginx` / `limits.traefik` to change
+# single keys for that site.
+# nginx: limit_req rate and burst, limit_conn per client IP, and limit_rate
+# (bytes per second per connection) applied after rate_after has been sent.
+static_sites_nginx_limits:
+  req_rate: "5r/s"
+  req_burst: 20
+  conn_per_ip: 10
+  rate_after: "10m"
+  rate: "1m"
+# Traefik: rateLimit (average per period, burst) and inFlightReq.
+static_sites_traefik_limits:
+  rate_average: 20
+  rate_period: "1s"
+  rate_burst: 50
+  inflight: 20
+
+# User-agents answered with 403 by a higher-priority Traefik router. Only
+# crawlers that identify themselves honestly are stopped. Review each name
+# before first use. A site's own `blocked_user_agents` replaces this list; an
+# empty list there turns blocking off for that site.
+static_sites_blocked_user_agents:
+  - GPTBot
+  - ChatGPT-User
+  - OAI-SearchBot
+  - ClaudeBot
+  - anthropic-ai
+  - CCBot
+  - Bytespider
+  - PerplexityBot
+  - Amazonbot
+  - meta-externalagent
+  - Diffbot
+  - ImagesiftBot
+  - Omgilibot
+  - cohere-ai
+  - Timpibot
+
+# Logging
+static_sites_compose_log_driver: journald
+static_sites_journald_labels:
+  env: "{{ static_sites_environment | default('prod') }}"
+
+# Host-level journald settings owned by this role. The rate limit goes in
+# the docker.service drop-in (per unit, no journald restart); the size cap
+# goes in a journald.conf.d drop-in (restarts systemd-journald). Turn off if
+# the host sets them elsewhere. Whether journald limits per unit is still to
+# be verified on the VM.
+static_sites_manage_journald: true
+static_sites_journald_rate_limit_interval: "30s"
+# systemd's own default is 10000 per interval. Starting value, to size from
+# Loki data.
+static_sites_journald_rate_limit_burst: 50000
+# Persistent journal cap, to protect a small root disk.
+static_sites_journald_system_max_use: "2G"
+
+# Verification after deploy: curl --resolve against 127.0.0.1 for each
+# hostname. verify_tls checks the certificate normally, so an unissued
+# wildcard fails the run; turn it off only for a short time while debugging
+# issuance.
+static_sites_verify: true
+static_sites_verify_tls: true

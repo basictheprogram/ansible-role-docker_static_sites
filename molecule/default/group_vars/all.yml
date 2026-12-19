@@ -1,0 +1,46 @@
+---
+# Self-contained molecule test fixtures: no real hostnames or credentials.
+#
+# The test containers have no Docker daemon and no separate content disk, so
+# everything tagged molecule-notest is skipped: the mount and Docker checks in
+# preflight, `docker compose up`, the nginx reload, the systemd reload and
+# journald restart, and the post-deploy verify. What runs, and what the tests
+# check, is the rendered files and drop-ins.
+
+static_sites:
+  # A static site that uses every optional setting.
+  - name: atlas
+    domains:
+      - www.atlas.molecule.test
+      - www.atlas.molecule.example
+    tls_zones:
+      - atlas.molecule.test
+      - atlas.molecule.example
+    expires: 7d
+    x_robots_tag: "noindex, nofollow"
+    robots_txt: |
+      User-agent: *
+      Disallow: /*.pdf$
+      Disallow: /private/
+    limits:
+      nginx: {req_burst: 60}
+      traefik: {rate_burst: 100}
+    resources: {pids: 200}
+
+  # An archive-style site: default certificate, directory listing, no robots.txt.
+  - name: archive
+    domains:
+      - archive.molecule.test
+    autoindex: true
+    expires: 30d
+    blocked_user_agents: []
+
+  # A redirect site.
+  - name: oldname
+    type: redirect
+    domains:
+      - www.oldname.molecule.test
+    tls_zones:
+      - oldname.molecule.test
+    redirect:
+      to: https://archive.molecule.test

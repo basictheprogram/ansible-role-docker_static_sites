@@ -1,0 +1,26 @@
+---
+- name: Converge
+  hosts: all
+  become: true
+
+  pre_tasks:
+    - name: Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+        force_apt_get: true
+      changed_when: false
+      when: ansible_facts['os_family'] == 'Debian'
+
+    # Preflight requires the content directory of every static site to exist.
+    - name: Create the content directories of the static test sites
+      ansible.builtin.file:
+        path: "/var/www/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - atlas
+        - archive
+
+  roles:
+    - role: realtime.docker_static_sites

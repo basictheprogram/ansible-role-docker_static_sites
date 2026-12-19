@@ -1,0 +1,97 @@
+{% set c = static_sites_site_ctx %}
+# Managed by Ansible (realtime.docker_static_sites). Do not edit by hand.
+# Site: {{ c.name }}
+
+# One JSON object per request: client IP, path, user-agent, status and bytes
+# are queryable per site in Loki.
+log_format site_json escape=json
+    '{'
+    '"time":"$time_iso8601",'
+    '"site":"{{ c.name }}",'
+    '"remote_addr":"$remote_addr",'
+    '"proxy_addr":"$realip_remote_addr",'
+    '"method":"$request_method",'
+    '"host":"$host",'
+    '"uri":"$request_uri",'
+    '"status":$status,'
+    '"bytes":$body_bytes_sent,'
+    '"request_time":$request_time,'
+    '"user_agent":"$http_user_agent",'
+    '"referer":"$http_referer"'
+    '}';
+
+# Per-client-IP limits. The client IP is the real visitor, not Traefik: see
+# set_real_ip_from below.
+limit_req_zone $binary_remote_addr zone=per_ip:10m rate={{ c.nginx.req_rate }};
+limit_conn_zone $binary_remote_addr zone=per_ip_conn:10m;
+limit_req_status 429;
+limit_conn_status 429;
+# The access log already records every rejected request (status 429). Without
+# this nginx also writes an [error] line to stderr for each one, which doubles
+# the log volume during a crawl and shows up as error-level in the journal.
+limit_req_log_level notice;
+limit_conn_log_level notice;
+
+server {
+    listen {{ static_sites_container_port }};
+    server_name _;
+    server_tokens off;
+
+    # Traefik sits in front and passes the visitor's address in
+    # X-Forwarded-For. Without this, every request would appear to come from
+    # Traefik and the per-IP limits above would throttle everyone together.
+    set_real_ip_from {{ static_sites_trusted_proxy_cidr }};
+    real_ip_header X-Forwarded-For;
+    real_ip_recursive on;
+
+    access_log /dev/stdout site_json;
+    error_log /dev/stderr warn;
+{% if c.x_robots_tag %}
+
+    add_header X-Robots-Tag "{{ c.x_robots_tag }}" always;
+{% endif %}
+
+    # Container healthcheck only. $realip_remote_addr is the address that
+    # actually connected, which a visitor cannot forge with a header.
+    location = {{ static_sites_healthcheck_path }} {
+        access_log off;
+        if ($realip_remote_addr != "127.0.0.1") {
+            return 403;
+        }
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+{% if c.robots_txt %}
+
+    location = /robots.txt {
+        alias /etc/nginx/conf.d/robots.txt;
+        default_type text/plain;
+    }
+{% endif %}
+
+    location / {
+        limit_req zone=per_ip burst={{ c.nginx.req_burst }} nodelay;
+        limit_conn per_ip_conn {{ c.nginx.conn_per_ip }};
+        # limit_rate only takes effect between writes. With sendfile on, nginx
+        # would hand a whole file to the kernel in one call and the cap would
+        # never apply, so cap each write.
+        sendfile_max_chunk 256k;
+        limit_rate_after {{ c.nginx.rate_after }};
+        limit_rate {{ c.nginx.rate }};
+{% if c.type == 'redirect' %}
+
+        return {{ c.redirect.status }} {{ c.redirect.to }}{{ '$request_uri' if c.redirect.preserve_path else '' }};
+{% else %}
+
+        root {{ static_sites_container_content_path }};
+        index index.html;
+{% if c.autoindex %}
+        autoindex on;
+        autoindex_exact_size off;
+{% endif %}
+{% if c.expires %}
+        expires {{ c.expires }};
+{% endif %}
+{% endif %}
+    }
+}

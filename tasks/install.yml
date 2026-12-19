@@ -1,0 +1,67 @@
+---
+- name: Install | create the compose directory
+  ansible.builtin.file:
+    path: "{{ static_sites_compose_dir }}"
+    state: directory
+    mode: "0750"
+
+# docker.service drop-in: RequiresMountsFor and the log rate limit. One file
+# holds both, so it exists while either setting is on. It only takes effect
+# when Docker next restarts, and this role never restarts Docker.
+- name: Install | create the docker.service drop-in directory
+  ansible.builtin.file:
+    path: "{{ static_sites_docker_dropin_path | dirname }}"
+    state: directory
+    mode: "0755"
+  when: static_sites_manage_docker_mount_dropin or static_sites_manage_journald
+
+- name: Install | docker.service drop-in
+  ansible.builtin.template:
+    src: docker-dropin.conf.j2
+    dest: "{{ static_sites_docker_dropin_path }}"
+    mode: "0644"
+  when: static_sites_manage_docker_mount_dropin or static_sites_manage_journald
+  register: _static_sites_docker_dropin
+
+- name: Install | remove the docker.service drop-in when both settings are off
+  ansible.builtin.file:
+    path: "{{ static_sites_docker_dropin_path }}"
+    state: absent
+  when: not (static_sites_manage_docker_mount_dropin or static_sites_manage_journald)
+  register: _static_sites_docker_dropin_removed
+
+- name: Install | reload systemd units (not a Docker restart)
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: _static_sites_docker_dropin is changed or _static_sites_docker_dropin_removed is changed
+  tags: molecule-notest
+
+# journald drop-in: the journal size cap.
+- name: Install | create the journald drop-in directory
+  ansible.builtin.file:
+    path: "{{ static_sites_journald_dropin_path | dirname }}"
+    state: directory
+    mode: "0755"
+  when: static_sites_manage_journald
+
+- name: Install | journald drop-in
+  ansible.builtin.template:
+    src: journald-dropin.conf.j2
+    dest: "{{ static_sites_journald_dropin_path }}"
+    mode: "0644"
+  when: static_sites_manage_journald
+  register: _static_sites_journald_dropin
+
+- name: Install | remove the journald drop-in when journald is not managed
+  ansible.builtin.file:
+    path: "{{ static_sites_journald_dropin_path }}"
+    state: absent
+  when: not static_sites_manage_journald
+  register: _static_sites_journald_dropin_removed
+
+- name: Install | restart journald so the size cap applies
+  ansible.builtin.systemd_service:
+    name: systemd-journald
+    state: restarted
+  when: _static_sites_journald_dropin is changed or _static_sites_journald_dropin_removed is changed
+  tags: molecule-notest

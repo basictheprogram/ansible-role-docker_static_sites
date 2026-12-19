@@ -1,0 +1,72 @@
+---
+# Internal constants — not part of the public interface.
+# No OS-specific overrides are needed for this role.
+
+# nginx-unprivileged listens here; the Traefik service port label uses it.
+static_sites_container_port: 8080
+
+# Where a site's content_dir is mounted read-only inside its container.
+static_sites_container_content_path: /usr/share/nginx/html
+
+# nginx answers 200 here for the container healthcheck. Loopback only: the
+# connecting address is tested, so a forged X-Forwarded-For cannot pass.
+static_sites_healthcheck_path: /healthz
+
+# Drop-ins this role installs. The docker.service one holds
+# RequiresMountsFor and the log rate limit; the journald one holds the
+# journal size cap.
+static_sites_docker_dropin_path: /etc/systemd/system/docker.service.d/10-static-sites.conf
+static_sites_journald_dropin_path: /etc/systemd/journald.conf.d/10-static-sites.conf
+
+# Patterns preflight uses for every value that ends up inside an nginx
+# config or a Traefik label. They are deliberately narrow: a character that
+# is not listed here (quote, semicolon, backtick, brace, whitespace) cannot
+# reach the rendered file. `\Z` anchors the end of the string.
+static_sites_slug_pattern: '^[a-z0-9]+(-[a-z0-9]+)*\Z'
+static_sites_hostname_pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+\Z'
+static_sites_redirect_url_pattern: '^https?://[A-Za-z0-9._~:/?#@!&()*+,=%-]+\Z'
+static_sites_user_agent_pattern: '^[A-Za-z0-9._-]+\Z'
+static_sites_expires_pattern: '^(off|epoch|max|-?[0-9]+[smhdwMy]?)\Z'
+static_sites_req_rate_pattern: '^[0-9]+r/[sm]\Z'
+static_sites_size_pattern: '^[0-9]+[kKmMgG]?\Z'
+static_sites_duration_pattern: '^[0-9]+(ms|s|m|h)\Z'
+static_sites_header_value_pattern: '^[A-Za-z0-9 ,:=._-]*\Z'
+
+# Traefik priority of the router that answers 403 to blocked user-agents. It
+# must beat the site's main router, whose default priority is the length of
+# its rule.
+static_sites_blockbots_priority: 10000
+
+# The values both templates render from, with defaults filled in and limits
+# merged, computed once. It is evaluated lazily, so it reads whichever site
+# tasks/site.yml is currently looping over, which must be named
+# `docker_static_sites_site` (the loop_var).
+static_sites_site_ctx:
+  name: "{{ docker_static_sites_site.name }}"
+  type: "{{ docker_static_sites_site.type | default('static') }}"
+  domains: "{{ docker_static_sites_site.domains }}"
+  tls_zones: "{{ docker_static_sites_site.tls_zones | default([]) }}"
+  content_dir: >-
+    {{ docker_static_sites_site.content_dir
+       | default((static_sites_content_root | regex_replace('/+$', '')) ~ '/' ~ docker_static_sites_site.name) }}
+  autoindex: "{{ docker_static_sites_site.autoindex | default(false) | bool }}"
+  expires: "{{ docker_static_sites_site.expires | default('') }}"
+  robots_txt: "{{ docker_static_sites_site.robots_txt | default('') }}"
+  x_robots_tag: "{{ docker_static_sites_site.x_robots_tag | default('') }}"
+  nginx: "{{ static_sites_nginx_limits | combine((docker_static_sites_site.limits | default({})).nginx | default({})) }}"
+  traefik: "{{ static_sites_traefik_limits | combine((docker_static_sites_site.limits | default({})).traefik | default({})) }}"
+  resources: "{{ static_sites_resources | combine(docker_static_sites_site.resources | default({})) }}"
+  blocked_user_agents: "{{ docker_static_sites_site.blocked_user_agents | default(static_sites_blocked_user_agents) }}"
+  redirect:
+    to: "{{ (docker_static_sites_site.redirect | default({})).to | default('') | regex_replace('/+$', '') }}"
+    status: "{{ (docker_static_sites_site.redirect | default({})).status | default(301) }}"
+    preserve_path: "{{ (docker_static_sites_site.redirect | default({})).preserve_path | default(true) | bool }}"
+
+# Post-deploy verification (tasks/verify.yml). It connects to Traefik on this
+# host and sends each site's real Host name, so DNS does not matter. Retries
+# cover the delay of a first DNS-01 certificate order.
+static_sites_verify_address: "127.0.0.1"
+static_sites_verify_port: 443
+static_sites_verify_retries: 18
+static_sites_verify_delay: 10
+static_sites_verify_timeout: 15

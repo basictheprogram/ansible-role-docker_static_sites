@@ -1,0 +1,28 @@
+---
+# A label typo (entrypoint, middleware name) drops a route with no error, and
+# an unissued wildcard makes Traefik serve the default certificate. Ask for
+# every domain the way a visitor would and check what comes back.
+- name: Verify | check that curl is installed
+  ansible.builtin.command:
+    argv: [curl, --version]
+  register: _static_sites_curl
+  changed_when: false
+  failed_when: false
+  tags: molecule-notest
+
+- name: Verify | assert that curl is installed
+  ansible.builtin.assert:
+    that: _static_sites_curl.rc == 0
+    fail_msg: >-
+      curl is needed for the post-deploy checks. Install it, or set
+      static_sites_verify: false.
+    quiet: true
+  tags: molecule-notest
+
+- name: Verify | check each selected site
+  ansible.builtin.include_tasks: verify_site.yml
+  loop: "{{ _static_sites_selected }}"
+  loop_control:
+    loop_var: docker_static_sites_site
+    label: "{{ docker_static_sites_site.name }}"
+  tags: molecule-notest

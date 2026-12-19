@@ -1,0 +1,17 @@
+# Managed by Ansible (realtime.docker_static_sites). Do not edit by hand.
+# Takes effect when Docker next restarts; this role never restarts it.
+{% if static_sites_manage_docker_mount_dropin %}
+
+[Unit]
+# Docker must not start before the content disk is mounted, or the bind
+# mounts would silently show an empty directory on the root disk.
+RequiresMountsFor={{ static_sites_content_root | regex_replace('/+$', '') }}
+{% endif %}
+{% if static_sites_manage_journald %}
+
+[Service]
+# Containers log through Docker's journald driver, so a crawl is a burst of
+# journal messages from docker.service. Raise its limit so they are kept.
+LogRateLimitIntervalSec={{ static_sites_journald_rate_limit_interval }}
+LogRateLimitBurst={{ static_sites_journald_rate_limit_burst }}
+{% endif %}

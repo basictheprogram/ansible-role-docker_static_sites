@@ -1,0 +1,26 @@
+---
+dependencies: []
+
+galaxy_info:
+  namespace: realtime
+  role_name: docker_static_sites
+  author: "Bob Tanner"
+  company: "Real Time Enterprises, Inc."
+  issue_tracker_url: "https://github.com/basictheprogram/ansible-role-docker_static_sites/issues"
+  description: >-
+    Deploys static websites and redirect-only sites as one nginx Docker
+    Compose project per site on a single Docker host, for Debian (trixie)
+    and Ubuntu (noble, resolute). Routes traffic via a Traefik reverse
+    proxy managed separately by ansible-role-traefik, using Docker labels
+    rendered from each site entry. Includes per-site crawler and scraper
+    limits, and checks each hostname after deploy.
+  license: "MIT"
+  min_ansible_version: "2.20"
+  galaxy_tags:
+    - nginx
+    - static
+    - docker
+    - compose
+    - traefik
+    - ubuntu
+    - debian

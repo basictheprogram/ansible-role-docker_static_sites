@@ -1,0 +1,340 @@
+---
+# Preflight validates the whole static_sites list on every run, even when
+# static_sites_only selects a few sites, because routing collisions between a
+# selected site and an unselected one would still break the host. Only the
+# checks that touch the host (content mount, directories, Docker) are limited
+# to the selected sites.
+
+# --- Platform --------------------------------------------------------------
+
+- name: Preflight | Ansible version is sufficient
+  ansible.builtin.assert:
+    that:
+      - ansible_version.full is version('2.20', '>=')
+    fail_msg: "ansible-role-docker_static_sites requires ansible-core >= 2.20 (found {{ ansible_version.full }})"
+    quiet: true
+
+- name: Preflight | Target is a Debian-family host
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] == 'Debian'
+    fail_msg: >-
+      ansible-role-docker_static_sites supports Debian and Ubuntu hosts only
+      (found {{ ansible_facts['distribution'] | default('unknown') }}).
+    quiet: true
+
+# --- Site list shape -------------------------------------------------------
+
+- name: Preflight | static_sites is a non-empty list
+  ansible.builtin.assert:
+    that:
+      - static_sites | length > 0
+    fail_msg: >-
+      static_sites must be a non-empty list with one entry per site, for
+      example [{name: atlas, domains: [www.atlas.example.net]}]
+    quiet: true
+
+- name: Preflight | Site names are lowercase slugs
+  ansible.builtin.assert:
+    that:
+      - item.name is match(static_sites_slug_pattern)
+    fail_msg: >-
+      site name '{{ item.name }}' must be lowercase letters, digits and
+      single hyphens (it becomes the container, project and router name)
+    quiet: true
+  loop: "{{ static_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Preflight | Site names are unique
+  ansible.builtin.assert:
+    that:
+      - _static_sites_names | length == _static_sites_names | unique | length
+    fail_msg: >-
+      duplicate site names:
+      {% for n in _static_sites_names | unique if _static_sites_names | select('equalto', n) | list | length > 1 %}
+      {{ n }}{% if not loop.last %},{% endif %}
+      {% endfor %}
+    quiet: true
+  vars:
+    _static_sites_names: "{{ static_sites | map(attribute='name') | list }}"
+
+- name: Preflight | Every site has at least one domain
+  ansible.builtin.assert:
+    that:
+      - item.domains | length > 0
+    fail_msg: "site '{{ item.name }}' has no domains"
+    quiet: true
+  loop: "{{ static_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Preflight | Domains are lowercase hostnames
+  ansible.builtin.assert:
+    that:
+      - item.1 is match(static_sites_hostname_pattern)
+    fail_msg: >-
+      site '{{ item.0.name }}': domain '{{ item.1 }}' must be a lowercase
+      hostname with at least one dot (no wildcards, ports, backticks or spaces)
+    quiet: true
+  loop: "{{ static_sites | subelements('domains') }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1 }}"
+
+- name: Preflight | No domain is used by two sites
+  ansible.builtin.assert:
+    that:
+      - _static_sites_domains | length == _static_sites_domains | unique | length
+    fail_msg: >-
+      domains used by more than one site (Traefik would route them
+      unpredictably):
+      {% for d in _static_sites_domains | unique if _static_sites_domains | select('equalto', d) | list | length > 1 %}
+      {{ d }}{% if not loop.last %},{% endif %}
+      {% endfor %}
+    quiet: true
+  vars:
+    _static_sites_domains: "{{ static_sites | map(attribute='domains') | flatten }}"
+
+# --- Certificates ----------------------------------------------------------
+
+- name: Preflight | tls_zones are lowercase zone names
+  ansible.builtin.assert:
+    that:
+      - item.1 is match(static_sites_hostname_pattern)
+    fail_msg: >-
+      site '{{ item.0.name }}': tls_zones entry '{{ item.1 }}' must be a
+      zone such as example.com, not a wildcard like '*.example.com'
+    quiet: true
+  loop: "{{ static_sites | selectattr('tls_zones', 'defined') | subelements('tls_zones') }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1 }}"
+
+- name: Preflight | A certificate resolver is set when any site has tls_zones
+  ansible.builtin.assert:
+    that:
+      - static_sites_traefik_certresolver | length > 0
+    fail_msg: >-
+      site '{{ item.name }}' sets tls_zones, which needs a DNS-01 resolver, but
+      static_sites_traefik_certresolver is empty
+    quiet: true
+  loop: "{{ static_sites | selectattr('tls_zones', 'defined') | rejectattr('tls_zones', 'equalto', []) | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# A wildcard covers exactly one label and not the zone itself. If a site's
+# zones do not match its hostnames, Traefik silently serves the default
+# certificate and visitors get a name mismatch.
+- name: Preflight | Each domain is covered by one of its site's tls_zones
+  ansible.builtin.assert:
+    that:
+      - (item.1.split('.')[1:] | join('.')) in item.0.tls_zones
+    fail_msg: >-
+      site '{{ item.0.name }}': domain '{{ item.1 }}' is not covered by a
+      wildcard for any of its tls_zones ({{ item.0.tls_zones | join(', ') }}).
+      A wildcard covers one label ('www.zone') and not the bare zone.
+    quiet: true
+  loop: >-
+    {{ static_sites | selectattr('tls_zones', 'defined')
+       | rejectattr('tls_zones', 'equalto', []) | subelements('domains') }}
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1 }}"
+
+# --- Redirect sites --------------------------------------------------------
+
+- name: Preflight | Redirect sites have a redirect target
+  ansible.builtin.assert:
+    that:
+      - item.redirect is defined
+      - item.redirect.to is match(static_sites_redirect_url_pattern)
+    fail_msg: >-
+      site '{{ item.name }}' has type redirect, so it needs redirect.to set to
+      an http:// or https:// URL without spaces, quotes or semicolons
+    quiet: true
+  loop: "{{ static_sites | selectattr('type', 'defined') | selectattr('type', 'equalto', 'redirect') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# --- Values rendered into nginx and Traefik --------------------------------
+# These end up inside generated config. A bad value would break the site's
+# nginx config or smuggle extra directives into it, so they are checked here
+# instead of being left to fail when the container starts.
+
+- name: Preflight | expires and X-Robots-Tag values are safe
+  ansible.builtin.assert:
+    that:
+      - (item.expires | default('')) == '' or item.expires is match(static_sites_expires_pattern)
+      - (item.x_robots_tag | default('')) is match(static_sites_header_value_pattern)
+    fail_msg: >-
+      site '{{ item.name }}': expires must look like 7d, 12h or max, and
+      x_robots_tag may contain only letters, digits, spaces and , : = . _ -
+    quiet: true
+  loop: "{{ static_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Preflight | nginx limits are valid nginx values
+  ansible.builtin.assert:
+    that:
+      - _static_sites_limits.req_rate | string is match(static_sites_req_rate_pattern)
+      - _static_sites_limits.rate_after | string is match(static_sites_size_pattern)
+      - _static_sites_limits.rate | string is match(static_sites_size_pattern)
+    fail_msg: >-
+      site '{{ item.name }}': nginx limits must be req_rate like 5r/s,
+      and rate_after and rate like 10m or 512k (got {{ _static_sites_limits }})
+    quiet: true
+  vars:
+    _static_sites_limits: "{{ static_sites_nginx_limits | combine((item.limits | default({})).nginx | default({})) }}"
+  loop: "{{ static_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Preflight | Traefik rate-limit period is a duration
+  ansible.builtin.assert:
+    that:
+      - _static_sites_limits.rate_period | string is match(static_sites_duration_pattern)
+    fail_msg: >-
+      site '{{ item.name }}': traefik rate_period must look like 1s or 500ms
+      (got {{ _static_sites_limits.rate_period }})
+    quiet: true
+  vars:
+    _static_sites_limits: "{{ static_sites_traefik_limits | combine((item.limits | default({})).traefik | default({})) }}"
+  loop: "{{ static_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# The role-wide list plus every site's own list, each name checked once.
+# These names are joined with | into a regular expression in a Traefik label.
+- name: Preflight | Blocked user-agent names are plain tokens
+  ansible.builtin.assert:
+    that:
+      - item is match(static_sites_user_agent_pattern)
+    fail_msg: >-
+      blocked user-agent '{{ item }}' may contain only letters, digits, dot,
+      underscore and hyphen (it is joined into a regular expression)
+    quiet: true
+  loop: >-
+    {{ static_sites_blocked_user_agents
+       + (static_sites | map(attribute='blocked_user_agents', default=[]) | flatten) }}
+
+# --- static_sites_only -----------------------------------------------------
+
+- name: Preflight | static_sites_only names exist
+  ansible.builtin.assert:
+    that:
+      - item in (static_sites | map(attribute='name') | list)
+    fail_msg: >-
+      static_sites_only names '{{ item }}', which is not in static_sites
+      (a typo here would otherwise apply nothing)
+    quiet: true
+  loop: "{{ static_sites_only }}"
+
+- name: Preflight | Work out which sites this run applies
+  ansible.builtin.set_fact:
+    _static_sites_selected: >-
+      {{ static_sites if static_sites_only | length == 0
+         else static_sites | selectattr('name', 'in', static_sites_only) | list }}
+
+- name: Preflight | Work out which selected sites serve content
+  ansible.builtin.set_fact:
+    _static_sites_selected_static: >-
+      {{ _static_sites_selected | rejectattr('type', 'defined')
+         | list + (_static_sites_selected | selectattr('type', 'defined')
+         | rejectattr('type', 'equalto', 'redirect') | list) }}
+
+# --- Content ---------------------------------------------------------------
+
+- name: Preflight | Content directories are inside the content root
+  ansible.builtin.assert:
+    that:
+      - _static_sites_dir.startswith(static_sites_content_root | regex_replace('/+$', '') ~ '/')
+      - "'..' not in _static_sites_dir.split('/')"
+    fail_msg: >-
+      site '{{ item.name }}': content_dir '{{ _static_sites_dir }}' must be an
+      absolute path under {{ static_sites_content_root }} with no '..'
+      (anything else bypasses the check that the content disk is mounted)
+    quiet: true
+  vars:
+    _static_sites_dir: "{{ item.content_dir | default(static_sites_content_root ~ '/' ~ item.name) }}"
+  loop: "{{ _static_sites_selected_static }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Preflight | Content root is a mounted disk of the expected size
+  ansible.builtin.assert:
+    that:
+      - _static_sites_content_mount | length == 1
+      - (_static_sites_content_mount | first).size_total | int >= static_sites_content_min_size_gb * 1000000000
+    fail_msg: >-
+      {{ static_sites_content_root }} must be a separate mount of at least
+      {{ static_sites_content_min_size_gb }} GB, so that a missing disk cannot
+      leave the sites serving an empty directory on the root disk.
+      {% if _static_sites_content_mount | length == 0 %}
+      It is not in ansible_facts['mounts'] (is the disk mounted, and does
+      gather_subset include 'mounts'?).
+      {% else %}
+      Found {{ (_static_sites_content_mount | first).size_total | int // 1000000000 }} GB.
+      {% endif %}
+      This role never formats a disk.
+    quiet: true
+  vars:
+    _static_sites_content_mount: >-
+      {{ ansible_facts['mounts'] | default([])
+         | selectattr('mount', 'equalto', static_sites_content_root | regex_replace('(?<=.)/+$', '')) | list }}
+  when: _static_sites_selected_static | length > 0
+  tags: molecule-notest
+
+- name: Preflight | Stat content directories
+  ansible.builtin.stat:
+    path: "{{ item.content_dir | default(static_sites_content_root ~ '/' ~ item.name) }}"
+  register: _static_sites_content_stat
+  loop: "{{ _static_sites_selected_static }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Preflight | Content directories exist
+  ansible.builtin.assert:
+    that:
+      - item.stat.isdir | default(false)
+    fail_msg: >-
+      site '{{ item.item.name }}': content directory
+      {{ item.item.content_dir | default(static_sites_content_root ~ '/' ~ item.item.name) }}
+      does not exist. Copy the content onto the host (rsync) before deploying.
+    quiet: true
+  loop: "{{ _static_sites_content_stat.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+# --- Docker ----------------------------------------------------------------
+
+- name: Preflight | Docker socket exists
+  ansible.builtin.stat:
+    path: /var/run/docker.sock
+  register: _static_sites_docker_sock
+  tags: molecule-notest
+
+- name: Preflight | Docker socket is reachable
+  ansible.builtin.assert:
+    that:
+      - _static_sites_docker_sock.stat.exists
+      - _static_sites_docker_sock.stat.issock
+    fail_msg: "/var/run/docker.sock not found or not a socket; ensure Docker Engine is installed and running"
+    quiet: true
+  tags: molecule-notest
+
+- name: Preflight | Traefik Docker network exists
+  ansible.builtin.command:
+    cmd: docker network inspect {{ static_sites_traefik_docker_network }}
+  register: _static_sites_traefik_network
+  changed_when: false
+  failed_when: false
+  tags: molecule-notest
+
+- name: Preflight | Traefik network is present
+  ansible.builtin.assert:
+    that:
+      - _static_sites_traefik_network.rc == 0
+    fail_msg: >-
+      Docker network '{{ static_sites_traefik_docker_network }}' does not exist.
+      Apply ansible-role-traefik before this role.
+    quiet: true
+  tags: molecule-notest

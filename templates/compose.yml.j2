@@ -1,0 +1,98 @@
+---
+{% set c = static_sites_site_ctx %}
+{% set n = c.name %}
+{% set host_rule = c.domains | map('regex_replace', '^(.*)$', 'Host(`\\1`)') | join(' || ') %}
+{% set middlewares = [n ~ '-ratelimit', n ~ '-inflight'] + static_sites_traefik_extra_middlewares %}
+# Managed by Ansible (realtime.docker_static_sites). Do not edit by hand.
+name: static-{{ n }}
+
+services:
+  nginx:
+    container_name: static-{{ n }}
+    image: "{{ static_sites_image }}"
+    restart: "{{ static_sites_restart_policy }}"
+
+    # The content is mounted read-only and nothing in the container writes
+    # outside /tmp.
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: "{{ c.resources.memory }}"
+    cpus: "{{ c.resources.cpus }}"
+    pids_limit: {{ c.resources.pids }}
+
+    volumes:
+{% if c.type != 'redirect' %}
+      - "{{ c.content_dir }}:{{ static_sites_container_content_path }}:ro"
+{% endif %}
+      # The whole directory, not single files: a file mount is tied to the
+      # file's inode, and Ansible replaces files by rename, so the container
+      # would keep serving the old config after an update. This also hides the
+      # image's own default.conf.
+      - "{{ static_sites_compose_dir }}/{{ n }}/nginx:/etc/nginx/conf.d:ro"
+
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:{{ static_sites_container_port }}{{ static_sites_healthcheck_path }}"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+    labels:
+{% for key, value in static_sites_journald_labels.items() %}
+      {{ key }}: "{{ value }}"
+{% endfor %}
+      traefik.enable: "true"
+
+      # Router: every domain of this site, TLS, rate limits.
+      traefik.http.routers.{{ n }}.rule: "{{ host_rule }}"
+      traefik.http.routers.{{ n }}.entrypoints: "{{ static_sites_traefik_entrypoint }}"
+      traefik.http.routers.{{ n }}.tls: "true"
+{% if c.tls_zones %}
+      traefik.http.routers.{{ n }}.tls.certresolver: "{{ static_sites_traefik_certresolver }}"
+{% for zone in c.tls_zones %}
+      "traefik.http.routers.{{ n }}.tls.domains[{{ loop.index0 }}].main": "*.{{ zone }}"
+{% endfor %}
+{% endif %}
+      traefik.http.routers.{{ n }}.middlewares: "{{ middlewares | join(',') }}"
+      traefik.http.routers.{{ n }}.service: "{{ n }}"
+      traefik.http.services.{{ n }}.loadbalancer.server.port: "{{ static_sites_container_port }}"
+
+      # Per-IP limits.
+      traefik.http.middlewares.{{ n }}-ratelimit.ratelimit.average: "{{ c.traefik.rate_average }}"
+      traefik.http.middlewares.{{ n }}-ratelimit.ratelimit.period: "{{ c.traefik.rate_period }}"
+      traefik.http.middlewares.{{ n }}-ratelimit.ratelimit.burst: "{{ c.traefik.rate_burst }}"
+      traefik.http.middlewares.{{ n }}-inflight.inflightreq.amount: "{{ c.traefik.inflight }}"
+{% if c.blocked_user_agents %}
+
+      # Answers 403 to known crawler user-agents before they reach nginx.
+      # Traefik has no "return 403" middleware, so the router goes to the
+      # internal no-op service behind an allow-list nobody can match
+      # (192.0.2.0/24 is reserved for documentation).
+      traefik.http.routers.{{ n }}-blockbots.rule: "({{ host_rule }}) && HeaderRegexp(`User-Agent`, `(?i)({{ c.blocked_user_agents | join('|') }})`)"
+      traefik.http.routers.{{ n }}-blockbots.priority: "{{ static_sites_blockbots_priority }}"
+      traefik.http.routers.{{ n }}-blockbots.entrypoints: "{{ static_sites_traefik_entrypoint }}"
+      traefik.http.routers.{{ n }}-blockbots.tls: "true"
+      traefik.http.routers.{{ n }}-blockbots.service: "noop@internal"
+      traefik.http.routers.{{ n }}-blockbots.middlewares: "{{ n }}-blockbots"
+      traefik.http.middlewares.{{ n }}-blockbots.ipallowlist.sourcerange: "192.0.2.1/32"
+{% endif %}
+
+    networks:
+      - {{ static_sites_traefik_docker_network }}
+
+    logging:
+      driver: {{ static_sites_compose_log_driver }}
+      options:
+        tag: "static-{{ n }}.{{ inventory_hostname }}"
+{% if static_sites_journald_labels %}
+        labels: "{{ static_sites_journald_labels.keys() | list | join(',') }}"
+{% endif %}
+
+networks:
+  {{ static_sites_traefik_docker_network }}:
+    external: true

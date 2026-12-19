@@ -1,0 +1,17 @@
+---
+- name: Preflight checks
+  ansible.builtin.import_tasks: preflight.yml
+
+- name: Install compose directory and host drop-ins
+  ansible.builtin.import_tasks: install.yml
+
+- name: Apply each selected site
+  ansible.builtin.include_tasks: site.yml
+  loop: "{{ _static_sites_selected }}"
+  loop_control:
+    loop_var: docker_static_sites_site
+    label: "{{ docker_static_sites_site.name }}"
+
+- name: Verify that every site answers
+  ansible.builtin.import_tasks: verify.yml
+  when: static_sites_verify | bool
